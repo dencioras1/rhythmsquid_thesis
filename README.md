@@ -18,4 +18,12 @@
 With the jumper switches channel selection (0..3), baudrate (low: 115200, high: 1000000), mode (dimmer or pulse-time) can be selected. 
 
     sideview on dimmercard for squid
+                              c0 c1 m  bd
     pwr]_____________________[on on on off]___
+
+    |channel 0:| c0 on,  c1 on            |
+    |channel 1:| c0 off, c1 on            |
+    |channel 2:| c0 on,  c2 off           |
+    |channel 3:| c0 off, c2 off           |
+    |mode:     | pulse: on, dimmer: off   |
+    |baudrate: | 115200: off, 1000000: on |
