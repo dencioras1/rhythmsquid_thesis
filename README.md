@@ -1,0 +1,2 @@
+# rhythmsquid
+mechanical drumcomputer design
