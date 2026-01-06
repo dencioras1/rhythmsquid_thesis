@@ -1,0 +1,63 @@
+#pragma once
+#include <Arduino.h>
+#include "RS485Driver.h"
+
+class DrumSequencer {
+public:
+  static constexpr uint8_t kChannels = 8;
+  static constexpr uint8_t kSteps    = 8;
+  static constexpr uint8_t kPads     = kChannels * kSteps; // 64
+
+  // If your grid step corresponds to an 8th note, then 24 PPQN / 2 = 12 clocks/step.
+  static constexpr uint8_t kClocksPerStep = 12;
+
+  explicit DrumSequencer(RS485Driver& rs485);
+
+  void begin();
+
+  // Legacy internal stepping (original style): call every LOOPDELAY_MS
+  void tickInternal();
+
+  // External or internal MIDI clock stepping: call once per MIDI clock (0xF8)
+  void tickFromMidiClock();
+
+  void resetPosition();
+  void stop();
+  bool atPatternStart() const;
+
+  void setTempo(uint8_t v);
+  uint8_t tempo() const;
+
+  void setSlider(uint8_t ch, uint8_t v);
+  uint8_t slider(uint8_t ch) const;
+
+  void togglePad(uint8_t padNote);
+
+  bool isBottomRow(uint8_t note) const;
+  void handleBottomRow(uint8_t note);
+void clearPlayhead();
+
+  const uint8_t* leds() const;
+
+  // Derive MIDI clock period from your original tempo mapping.
+  // loopDelayMs must match the cadence used by tickInternal() in main.
+  uint32_t internalClockPeriodMicros(uint16_t loopDelayMs) const;
+
+private:
+  void advanceStep_();
+
+  RS485Driver& rs485_;
+
+  uint8_t track_[kPads]; // 0 or "velocity-ish"
+  uint8_t led_[kPads];   // APCmini LED values
+  uint8_t slider_[kChannels];
+
+  uint8_t tempo_;
+  uint8_t step_;
+
+  // For legacy internal stepping
+  uint16_t counter_;
+
+  // For MIDI clock stepping
+  uint8_t midiClockAccum_;
+};
