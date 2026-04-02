@@ -35,7 +35,11 @@ public:
 
   bool isBottomRow(uint8_t note) const;
   void handleBottomRow(uint8_t note);
-void clearPlayhead();
+  void clearPlayhead();
+
+  // Silence all pads (e.g. called by the inactivity rest timer).
+  // The sequencer keeps running; pads are simply all set to zero.
+  void clearAllPads();
 
   const uint8_t* leds() const;
 
@@ -60,4 +64,9 @@ private:
 
   // For MIDI clock stepping
   uint8_t midiClockAccum_;
+
+  // FIFO queue for MAX_ACTIVE_PADS enforcement.
+  // Stores pad indices in activation order (oldest first).
+  uint8_t padQueue_[kPads];
+  uint8_t padQueueLen_;
 };

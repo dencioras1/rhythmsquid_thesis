@@ -1,7 +1,27 @@
+//////////////////////////////////////////////////////////////////////////////////////////////////
+// Rhythm Squid 
+// 
+// Code controlling a mechanical drum computer using an Arduino Mega ADK with 
+// USB Host. An 8-channel switch board is connected through RS485, the user input
+// is given through an AKAI APC mini (8x8 USB-midi switch board) and a synchronisation 
+// option is added through hardware (TRS) MIDI. 
+// 
+// Besides MegaADK and the RS485 8-channel board, a DFrobot RS485 shield is used, as well
+// as a custom TRS midi-in-out board. By default the master fader on the APC controls timing
+// which is also sent as MIDI clock to the MIDI out. The faders are sending the default
+// pulse length per channel to the RS485 driver board. 
+// As soon as a MIDI clock-in is received the controller will overrule the internal clock and 
+// follow the received midi sync. THe panels have a soft-MIDI-thru signal, so any number
+// of squids can be daisy-chained
+//
+// e13, January 2026
+// 
+// original Squid code has been broken down into separate library files
+// using chatGPT 5.2
+//////////////////////////////////////////////////////////////////////////////////////////////////
 #include <Arduino.h>
 #include <Usb.h>
 #include <usbh_midi.h>
-
 #include "Config.h"
 #include "RS485Driver.h"
 #include "DrumSequencer.h"
@@ -34,8 +54,14 @@ static bool sentStop = false;
 static uint8_t lastTempo = 0;
 #endif
 
+// ---------- Rest timer ----------
+// Timestamp of the last APC Mini interaction. Reset to 0 after a timeout fires
+// so it doesn't trigger again until the next real interaction.
+static uint32_t lastActivityMs = 0;
+
 // ---------- APC callbacks ----------
 static void onPad(uint8_t note) {
+  lastActivityMs = millis();  // record activity
   if (note < 64) {
     sequencer.togglePad(note);
   } else if (sequencer.isBottomRow(note)) {
@@ -44,38 +70,45 @@ static void onPad(uint8_t note) {
 }
 
 static void onCC(uint8_t cc, uint8_t value) {
-  // Sliders CC48..55 -> channel velocities
+  lastActivityMs = millis();  // record activity
+
+  // Sliders CC48..55 -> channel velocities.
+  // Store the raw fader value (0-127); the tempo-dependent ceiling is applied
+  // in advanceStep_() at the moment each step fires, so a tempo change takes
+  // effect immediately without needing to touch the sliders again.
   if (cc >= 48 && cc < 56) {
     sequencer.setSlider((uint8_t)(cc - 48), value);
     return;
   }
 
-  // Master fader CC56 -> tempo (standalone only)
+  // Master fader CC56 -> tempo, scaled to 0..TEMPO_FADER_MAX (standalone only)
   if (cc == 56) {
+    uint8_t scaledValue = (uint8_t)((uint16_t)value * TEMPO_FADER_MAX / 127);
+
 #if ENABLE_SYNC_IO
     if (syncio.externalLocked(millis())) {
       // ignore tempo fader when slaved to external clock
       return;
     }
-// Edge detection
-  const uint8_t newTempo = value;
+    // Edge detection
+    const uint8_t newTempo = scaledValue;
 
-  // tempo -> 0 : request STOP once
-  if (newTempo == 0 && lastTempo != 0) {
-    sentStop = false;     // allow sending stop in loop
-    startPending = false; // cancel any pending start
-  }
+    // tempo -> 0 : request STOP once
+    if (newTempo == 0 && lastTempo != 0) {
+      sentStop = false;     // allow sending stop in loop
+      startPending = false; // cancel any pending start
+    }
 
-  // tempo 0 -> >0 : request START at next pattern boundary
-  if (newTempo != 0 && lastTempo == 0) {
-    startPending = true;
-    sentStop = false;     // we're running again
-  }
+    // tempo 0 -> >0 : request START at next pattern boundary
+    if (newTempo != 0 && lastTempo == 0) {
+      startPending = true;
+      sentStop = false;     // we're running again
+    }
 
-  lastTempo = newTempo;
-
+    lastTempo = newTempo;
 #endif
-    sequencer.setTempo(value);
+
+    sequencer.setTempo(scaledValue);
     return;
   }
 }
@@ -87,23 +120,23 @@ void setup() {
   // Sequencer state
   sequencer.begin();
   
-  pinMode(19,INPUT_PULLUP);
+  pinMode(19, INPUT_PULLUP);  // this might be unneccesary for the MIDI input
   // Debug
   DBG_BEGIN();
   DBG_PRINTLN("Boot");
 
 #if ENABLE_SYNC_IO
-SyncIO::Config scfg;
-scfg.baud = 31250;
-scfg.lockClocks = 12;          // slightly more robust than 6
-scfg.timeoutMs  = 500;        // drop quickly after unplug/reset - was 100
-scfg.holdAfterLossMs = 10;  // keep last tempo briefly - was 2000 ms
-scfg.minClockUs = 1000;       // reject faster than ~312 BPM - was 8000
-scfg.maxClockUs = 200000;     // reject slower than ~25 BPM - was 100000
-scfg.maxInternalCatchup = 1;
-scfg.generateInternal = true;
-scfg.forwardExternal  = true;
-syncio.begin(scfg);
+  SyncIO::Config scfg;
+  scfg.baud = 31250;
+  scfg.lockClocks = 12;         // slightly more robust than 6
+  scfg.timeoutMs  = 500;        // drop quickly after unplug/reset - was 100
+  scfg.holdAfterLossMs = 10;    // keep last tempo briefly - was 2000 ms
+  scfg.minClockUs = 1000;       // reject faster than ~312 BPM - was 8000
+  scfg.maxClockUs = 200000;     // reject slower than ~25 BPM - was 100000
+  scfg.maxInternalCatchup = 1;
+  scfg.generateInternal = true;
+  scfg.forwardExternal  = true;
+  syncio.begin(scfg);
 
   DBG_PRINTLN("SyncIO enabled");
 #endif
@@ -135,8 +168,7 @@ void loop() {
   // 2) Handle incoming transport AFTER update() (so flags are fresh).
   //    Only relevant when externally synced (or if your sender uses start/stop).
   if (syncio.consumeStart()) {
-    sequencer.resetPosition();     // you already added these methods
-    // optional: also clear any "master start pending" flag if you have it
+    sequencer.resetPosition();
   }
 
   if (syncio.consumeStop()) {
@@ -149,9 +181,7 @@ void loop() {
     sequencer.tickFromMidiClock();
   }
 
-  // 4) Optional: if you are MASTER (no external lock), send Start/Stop based on tempo fader.
-  //    This assumes you have the following file-scope flags (see note below):
-  //      startPending, sentStop
+  // 4) Optional: if we are MASTER (no external lock), send Start/Stop based on tempo fader.
   if (!syncio.externalLocked(nowMs)) {
     if (sequencer.tempo() == 0) {
       if (!sentStop) {
@@ -178,14 +208,22 @@ void loop() {
   }
 #endif
 
-  // 5) LED refresh at a fixed rate (independent from clock/timing).
+  // 5) Rest timer: silence all pads after INACTIVITY_TIMEOUT_MS of no input.
+  //    The sequencer keeps running; only the pattern is cleared.
+  if (lastActivityMs != 0 && (nowMs - lastActivityMs) >= INACTIVITY_TIMEOUT_MS) {
+    sequencer.clearAllPads();
+    lastActivityMs = 0; // prevent re-firing every loop
+    DBG_PRINTLN("Inactivity timeout: pads cleared");
+  }
+
+  // 6) LED refresh at a fixed rate (independent from clock/timing).
   static uint32_t nextLedMs = 0;
   if ((int32_t)(nowMs - nextLedMs) >= 0) {
     nextLedMs += LED_REFRESH_MS;
     apc.flushLedsIfChanged(sequencer.leds());
   }
 
-  // 6) Poll APC MIDI input every loop.
+  // 7) Poll APC MIDI input every loop.
   if (apc.isRunning()) {
     apc.poll(); // if you later add budgeting: apc.poll(8);
   }
