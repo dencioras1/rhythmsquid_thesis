@@ -7,17 +7,10 @@
 > A hands-on, physically actuated drum computer for educational and creative use. Eight solenoid tappers strike percussive surfaces under the control of an 8×8 step sequencer, driven by an AKAI APC Mini, synchronised over MIDI, and limited by a set of tunable educational constraints.
 
 ## Repository structure
-
-- [actuators](./actuators/) 3D printfiles for solenoid holders, two different types: push and pull
-- [atmegaDimmer](./atmegaDimmer/) first generation dimmer/control box, using RS485(dynamixel) protocol, using ATmega88. Programming with (for example) USB asp or AVRISPMKII AVR ISP adapter. In the current source it is possible to set the base-note (lowest note the card responds to) using the sustain pedal signal (hold pedal, press note)
-- [microRS485-MIDI](./microRS485-MIDI/) MIDI adapter for controlling dimmer card, for example through ableton. 
 - [images](./images/) (just for this manual)
-- [rhythmsquid](./rhythmsquid/) design files for squid:
     - [design](./rhythmsquid/design/) design files: laser cut wood, 3D print
     - [electronics](./rhythmsquid/electronics/) schematics (modules)
     - [software](./rhythmsquid/software/) original Arduino sketch, sketch with sync built in, dimmer card source (without base note selection)
-    - [tapper](./rhythmsquid/tapper/) more tapper designs (improved plate and 'diaper')
-
 
 ---
 
