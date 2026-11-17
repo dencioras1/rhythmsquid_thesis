@@ -3,7 +3,10 @@
 
 class RS485Driver {
 public:
-  RS485Driver(HardwareSerial& port, uint8_t dirPin);
+  // holdTransmit = true: the transceiver is put in transmit mode once and
+  // left there. Needed when the UART is shared with the USB port (see
+  // Config.h): in transmit mode the MAX485 releases the RX line.
+  RS485Driver(HardwareSerial& port, uint8_t dirPin, bool holdTransmit);
 
   void begin(uint32_t baud);
 
@@ -13,4 +16,5 @@ public:
 private:
   HardwareSerial& serial_;
   uint8_t dirPin_;
+  bool holdTransmit_;
 };

@@ -1,15 +1,16 @@
 //////////////////////////////////////////////////////////////////////////////////////////////////
 // Rhythm Squid 
 // 
-// Code controlling a mechanical drum computer using an Arduino Mega ADK with 
-// USB Host. An 8-channel switch board is connected through RS485, the user input
-// is given through an AKAI APC mini (8x8 USB-midi switch board) and a synchronisation 
-// option is added through hardware (TRS) MIDI. 
+// Code controlling a mechanical drum computer using an Arduino Mega ADK.
+// An 8-channel switch board is connected through RS485, the user input is
+// given through a web UI over USB serial (see SerialControlInterface.h); both
+// share Serial (see Config.h). A synchronisation option is added through
+// hardware (TRS) MIDI.
 // 
 // Besides MegaADK and the RS485 8-channel board, a DFrobot RS485 shield is used, as well
-// as a custom TRS midi-in-out board. By default the master fader on the APC controls timing
-// which is also sent as MIDI clock to the MIDI out. The faders are sending the default
-// pulse length per channel to the RS485 driver board. 
+// as a custom TRS midi-in-out board. By default the tempo fader in the web UI controls timing
+// which is also sent as MIDI clock to the MIDI out. The channel faders set the
+// pulse length per channel sent to the RS485 driver board. 
 // As soon as a MIDI clock-in is received the controller will overrule the internal clock and 
 // follow the received midi sync. THe panels have a soft-MIDI-thru signal, so any number
 // of squids can be daisy-chained
@@ -20,12 +21,10 @@
 // using chatGPT 5.2
 //////////////////////////////////////////////////////////////////////////////////////////////////
 #include <Arduino.h>
-#include <Usb.h>
-#include <usbh_midi.h>
 #include "Config.h"
 #include "RS485Driver.h"
 #include "DrumSequencer.h"
-#include "APCminiInterface.h"
+#include "SerialControlInterface.h"
 
 #if ENABLE_SYNC_IO
   #include "SyncIO.h"
@@ -34,15 +33,17 @@
 // Keep this consistent with your original "feel" mapping (used only for period derivation)
 static constexpr uint16_t LOOPDELAY_MS = 50;
 
-// UI/LED refresh (doesn't affect sequencing timing)
-static constexpr uint16_t LED_REFRESH_MS = 20;
+// UI feedback check interval (doesn't affect sequencing timing). Short,
+// because each call only sends up to CONTROL_TX_MAX_QUEUED bytes.
+static constexpr uint16_t LED_REFRESH_MS = 2;
 
-USB Usb;
-USBH_MIDI Midi(&Usb);
-
-RS485Driver rs485(RS485_PORT, RS485_DIR_PIN);
+RS485Driver rs485(RS485_PORT, RS485_DIR_PIN, RS485_HOLD_TRANSMIT);
 DrumSequencer sequencer(rs485);
-APCminiInterface apc(Usb, Midi);
+SerialControlInterface ctrl(CONTROL_PORT, CONTROL_TX_MAX_QUEUED);
+
+// Raw (0-127) tempo fader value, kept so it can be reported back to the UI.
+// The sequencer itself stores the scaled value.
+static uint8_t tempoFader = DEFAULT_TEMPO_FADER;
 
 #if ENABLE_SYNC_IO
 // Arduino Mega: RX1 is pin 19
@@ -51,20 +52,25 @@ SyncIO syncio(SYNC_PORT, RX1_PIN);
 
 static bool startPending = false;
 static bool sentStop = false;
-static uint8_t lastTempo = 0;
+// Start equal to the default tempo, so the first fader move doesn't look
+// like a 0 -> running transition (which would queue a MIDI Start).
+static uint8_t lastTempo = (uint8_t)((uint16_t)DEFAULT_TEMPO_FADER * TEMPO_FADER_MAX / 127);
 #endif
 
 // ---------- Rest timer ----------
-// Timestamp of the last APC Mini interaction. Reset to 0 after a timeout fires
+// Timestamp of the last web UI interaction. Reset to 0 after a timeout fires
 // so it doesn't trigger again until the next real interaction.
 static uint32_t lastActivityMs = 0;
 
-// ---------- APC callbacks ----------
-static void onPad(uint8_t note) {
+// ---------- Web UI callbacks ----------
+// Pads are set explicitly (velocity > 0 = on, 0 = off), so a repeated
+// selection can't flip a pad back. The resulting LED change is sent back
+// to the UI by ctrl.flush().
+static void onPad(uint8_t note, uint8_t velocity) {
   lastActivityMs = millis();  // record activity
   if (note < 64) {
-    sequencer.togglePad(note);
-  } else if (sequencer.isBottomRow(note)) {
+    sequencer.setPad(note, velocity > 0);
+  } else if (sequencer.isBottomRow(note) && velocity > 0) {
     sequencer.handleBottomRow(note);
   }
 }
@@ -78,6 +84,7 @@ static void onCC(uint8_t cc, uint8_t value) {
   // effect immediately without needing to touch the sliders again.
   if (cc >= 48 && cc < 56) {
     sequencer.setSlider((uint8_t)(cc - 48), value);
+    ctrl.reportCC(cc, value);  // confirm to the UI
     return;
   }
 
@@ -87,7 +94,9 @@ static void onCC(uint8_t cc, uint8_t value) {
 
 #if ENABLE_SYNC_IO
     if (syncio.externalLocked(millis())) {
-      // ignore tempo fader when slaved to external clock
+      // ignore tempo fader when slaved to external clock; report the
+      // unchanged value so the UI fader snaps back
+      ctrl.reportCC(cc, tempoFader);
       return;
     }
     // Edge detection
@@ -108,14 +117,20 @@ static void onCC(uint8_t cc, uint8_t value) {
     lastTempo = newTempo;
 #endif
 
+    tempoFader = value;
     sequencer.setTempo(scaledValue);
+    ctrl.reportCC(cc, value);  // confirm to the UI
     return;
   }
 }
 
 void setup() {
-  // RS485 / dimmerboard
+  // RS485 / dimmerboard first: puts the MAX485 in transmit mode as early
+  // as possible, which frees the shared RX line for the USB port.
   rs485.begin(RS485_BAUD);
+
+  // Web UI control link (same UART, see Config.h)
+  ctrl.begin(CONTROL_BAUD);
 
   // Sequencer state
   sequencer.begin();
@@ -141,22 +156,19 @@ void setup() {
   DBG_PRINTLN("SyncIO enabled");
 #endif
 
-  // USB host + APCmini
-  if (!apc.begin()) {
-    DBG_PRINTLN("USB init failed");
-    while (1) {}
+  // Report the startup fader values so the UI starts in sync.
+  for (uint8_t ch = 0; ch < DrumSequencer::kChannels; ++ch) {
+    ctrl.reportCC((uint8_t)(SerialControlInterface::kCCFirst + ch), sequencer.slider(ch));
   }
+  ctrl.reportCC(SerialControlInterface::kCCTempo, tempoFader);
 
-  apc.setPadCallback(onPad);
-  apc.setCCCallback(onCC);
+  ctrl.setPadCallback(onPad);
+  ctrl.setCCCallback(onCC);
 
   DBG_PRINTLN("Ready");
 }
 
 void loop() {
-  // USB task servicing
-  apc.task();
-
   const uint32_t nowMs = millis();
   const uint32_t nowUs = micros();
 
@@ -216,15 +228,14 @@ void loop() {
     DBG_PRINTLN("Inactivity timeout: pads cleared");
   }
 
-  // 6) LED refresh at a fixed rate (independent from clock/timing).
+  // 6) LED + fader feedback to the UI at a fixed rate (independent from
+  //    clock/timing). Non-blocking: only writes what fits in the TX buffer.
   static uint32_t nextLedMs = 0;
   if ((int32_t)(nowMs - nextLedMs) >= 0) {
     nextLedMs += LED_REFRESH_MS;
-    apc.flushLedsIfChanged(sequencer.leds());
+    ctrl.flush(sequencer.leds());
   }
 
-  // 7) Poll APC MIDI input every loop.
-  if (apc.isRunning()) {
-    apc.poll(); // if you later add budgeting: apc.poll(8);
-  }
+  // 7) Read web UI input every loop.
+  ctrl.poll();
 }

@@ -33,6 +33,9 @@ public:
 
   void togglePad(uint8_t padNote);
 
+  // Set a pad explicitly on or off (idempotent; same FIFO limit as togglePad).
+  void setPad(uint8_t padNote, bool on);
+
   bool isBottomRow(uint8_t note) const;
   void handleBottomRow(uint8_t note);
   void clearPlayhead();
@@ -53,7 +56,7 @@ private:
   RS485Driver& rs485_;
 
   uint8_t track_[kPads]; // 0 or "velocity-ish"
-  uint8_t led_[kPads];   // APCmini LED values
+  uint8_t led_[kPads];   // LED values (0 off, 3 hit, 1/5 playhead)
   uint8_t slider_[kChannels];
 
   uint8_t tempo_;

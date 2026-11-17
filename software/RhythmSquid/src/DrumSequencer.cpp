@@ -4,7 +4,7 @@
 
 DrumSequencer::DrumSequencer(RS485Driver& rs485)
 : rs485_(rs485),
-  tempo_(32),
+  tempo_((uint8_t)((uint16_t)DEFAULT_TEMPO_FADER * TEMPO_FADER_MAX / 127)),
   step_(0),
   counter_(0),
   midiClockAccum_(0),
@@ -16,9 +16,9 @@ void DrumSequencer::begin() {
   memset(padQueue_, 0, sizeof(padQueue_));
   padQueueLen_ = 0;
 
-  for (uint8_t i = 0; i < kChannels; ++i) slider_[i] = 1;
+  for (uint8_t i = 0; i < kChannels; ++i) slider_[i] = DEFAULT_SLIDER;
 
-  tempo_ = 32;
+  tempo_ = (uint8_t)((uint16_t)DEFAULT_TEMPO_FADER * TEMPO_FADER_MAX / 127);
   step_ = 0;
   counter_ = 0;
   midiClockAccum_ = 0;
@@ -98,10 +98,19 @@ void DrumSequencer::togglePad(uint8_t padNote) {
     padQueue_[padQueueLen_++] = padNote;
   }
 
-  // Update LED for the pressed pad
+  // Update LED for the pressed pad right away. If the pad is under the
+  // playhead (1 = hit, 5 = no hit), keep the playhead colour but reflect the
+  // new state, so the UI gets immediate feedback.
+  const bool on = (cell > 0);
   uint8_t& b = led_[padNote];
-  if (b == 3) b = 0;
-  else if (b == 0) b = 3;
+  if (b == 1 || b == 5) b = on ? 1 : 5;
+  else                  b = on ? 3 : 0;
+}
+
+void DrumSequencer::setPad(uint8_t padNote, bool on) {
+  if (padNote >= kPads) return;
+  if ((track_[padNote] > 0) == on) return;  // already in the requested state
+  togglePad(padNote);
 }
 
 void DrumSequencer::tickInternal() {
