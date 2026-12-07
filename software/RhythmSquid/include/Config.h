@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 // ---------- Debug ----------
-#define ENABLE_DEBUG 1
+#define ENABLE_DEBUG 0
 
 // Route debug prints here when enabled
 #define DEBUG_PORT Serial
@@ -19,9 +19,9 @@
 #endif
 
 // ---------- RS485 (Dimmerboard) ----------
-#define RS485_PORT Serial
-#define RS485_BAUD 115200
-#define RS485_DIR_PIN 2
+#define RS485_PORT Serial2
+#define RS485_BAUD 57600
+#define RS485_DIR_PIN 22
 
 // ---------- MIDI Sync over UART (TRS MIDI) ----------
 #define ENABLE_SYNC_IO 1
