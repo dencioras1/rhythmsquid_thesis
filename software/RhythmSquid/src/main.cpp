@@ -31,6 +31,10 @@
   #include "SyncIO.h"
 #endif
 
+#if ENABLE_USB_HITS
+  #include "UsbHitInput.h"
+#endif
+
 // Keep this consistent with your original "feel" mapping (used only for period derivation)
 static constexpr uint16_t LOOPDELAY_MS = 50;
 
@@ -43,6 +47,10 @@ USBH_MIDI Midi(&Usb);
 RS485Driver rs485(RS485_PORT, RS485_DIR_PIN);
 DrumSequencer sequencer(rs485);
 APCminiInterface apc(Usb, Midi);
+
+#if ENABLE_USB_HITS
+UsbHitInput usbHits(USB_HIT_PORT, rs485, USB_HIT_MIN_VALUE, USB_HIT_MAX_VALUE);
+#endif
 
 #if ENABLE_SYNC_IO
 // Arduino Mega: RX1 is pin 19
@@ -116,6 +124,11 @@ static void onCC(uint8_t cc, uint8_t value) {
 void setup() {
   // RS485 / dimmerboard
   rs485.begin(RS485_BAUD);
+
+  // Web UI hit input over USB
+#if ENABLE_USB_HITS
+  usbHits.begin(USB_HIT_BAUD);
+#endif
 
   // Sequencer state
   sequencer.begin();
@@ -227,4 +240,9 @@ void loop() {
   if (apc.isRunning()) {
     apc.poll(); // if you later add budgeting: apc.poll(8);
   }
+
+#if ENABLE_USB_HITS
+  // 8) Web UI hits over USB.
+  usbHits.poll();
+#endif
 }

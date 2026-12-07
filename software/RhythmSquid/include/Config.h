@@ -4,8 +4,10 @@
 // ---------- Debug ----------
 #define ENABLE_DEBUG 0
 
-// Route debug prints here when enabled
-#define DEBUG_PORT Serial
+// Route debug prints here when enabled. Not Serial: that is the USB port,
+// used by the web UI (see USB hit input below). To debug, use a free UART
+// (Serial3 = pins 14/15) with a USB-TTL adapter.
+#define DEBUG_PORT Serial3
 #define DEBUG_BAUD 115200
 
 #if ENABLE_DEBUG
@@ -22,6 +24,19 @@
 #define RS485_PORT Serial2
 #define RS485_BAUD 57600
 #define RS485_DIR_PIN 22
+
+// ---------- USB hit input (web UI) ----------
+// The web page keeps time and sends one 3-byte message per hit over the
+// Arduino's USB port (protocol: include/UsbHitInput.h). Must match BAUD_RATE
+// in the web UI's serial-output.js.
+#define ENABLE_USB_HITS 1
+#define USB_HIT_PORT Serial
+#define USB_HIT_BAUD 115200
+
+// Allowed strike values from the web UI. Same range the APC sliders can
+// produce: max(2 * scaledSlider, 5), so 5 .. 2 * SLIDER_MAX.
+#define USB_HIT_MIN_VALUE 5
+#define USB_HIT_MAX_VALUE (2 * SLIDER_MAX)
 
 // ---------- MIDI Sync over UART (TRS MIDI) ----------
 #define ENABLE_SYNC_IO 1
